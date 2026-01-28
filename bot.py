@@ -9,14 +9,20 @@ from telegram.ext import (
 )
 from datetime import datetime
 import sqlite3
-from config import TOKEN, ADMIN_ID, DATABASE_FILE
+from config import TOKEN, ADMIN_ID, DATABASE_FILE, LOG_FILE
 from typing import Dict, List, Tuple
 import random
+import os
+import io
 
 # Настройка логирования
 logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-    level=logging.INFO
+    level=logging.INFO,
+    handlers=[
+        logging.FileHandler(LOG_FILE, encoding='utf-8'),
+        logging.StreamHandler()
+    ]
 )
 logger = logging.getLogger(__name__)
 
@@ -29,7 +35,6 @@ def init_db():
     conn = sqlite3.connect(DATABASE_FILE)
     cursor = conn.cursor()
 
-    # Таблица для хранения сообщений пользователей
     cursor.execute('''
                    CREATE TABLE IF NOT EXISTS user_messages
                    (
@@ -58,7 +63,6 @@ def init_db():
                        )
                    ''')
 
-    # Таблица для хранения настроек чата
     cursor.execute('''
                    CREATE TABLE IF NOT EXISTS chat_settings
                    (
@@ -83,7 +87,6 @@ def init_db():
 
 # Получение интервала показа топа для чата
 def get_chat_interval(chat_id: int) -> int:
-    """Получает интервал показа топа для конкретного чата"""
     conn = sqlite3.connect(DATABASE_FILE)
     cursor = conn.cursor()
 
@@ -95,12 +98,11 @@ def get_chat_interval(chat_id: int) -> int:
     result = cursor.fetchone()
     conn.close()
 
-    return result[0] if result else 5  # По умолчанию 5 сообщений
+    return result[0] if result else 5
 
 
 # Проверка, включен ли бот для чата
 def is_bot_enabled(chat_id: int) -> bool:
-    """Проверяет, включен ли бот для конкретного чата"""
     conn = sqlite3.connect(DATABASE_FILE)
     cursor = conn.cursor()
 
@@ -112,12 +114,11 @@ def is_bot_enabled(chat_id: int) -> bool:
     result = cursor.fetchone()
     conn.close()
 
-    return result[0] if result else True  # По умолчанию включен
+    return result[0] if result else True
 
 
 # Инициализация настроек чата
 def init_chat_settings(chat_id: int):
-    """Инициализирует настройки для нового чата"""
     conn = sqlite3.connect(DATABASE_FILE)
     cursor = conn.cursor()
 
@@ -134,15 +135,12 @@ def init_chat_settings(chat_id: int):
 
 # Функция для автоматического показа топа
 async def show_auto_top(context: ContextTypes.DEFAULT_TYPE, chat_id: int):
-    """Автоматически показывает топ пользователей"""
-    # Проверяем, включен ли бот для этого чата
     if not is_bot_enabled(chat_id):
         return
 
     conn = sqlite3.connect(DATABASE_FILE)
     cursor = conn.cursor()
 
-    # Получаем топ 5 пользователей для этого чата
     cursor.execute(
         '''SELECT username, first_name, last_name, message_count
            FROM user_messages
@@ -157,12 +155,10 @@ async def show_auto_top(context: ContextTypes.DEFAULT_TYPE, chat_id: int):
     if not users or len(users) < 1:
         return
 
-    # Формируем сообщение с топом
     message_lines = ["📢 **Автоматический отчет активности!**\n"]
     message_lines.append("🏆 **Топ пользователей:**\n")
 
     for i, (username, first_name, last_name, count) in enumerate(users, 1):
-        # Определяем отображаемое имя
         display_name = ""
         if username:
             display_name = f"@{username}"
@@ -172,7 +168,6 @@ async def show_auto_top(context: ContextTypes.DEFAULT_TYPE, chat_id: int):
         if not display_name:
             display_name = f"Аноним #{i}"
 
-        # Добавляем эмодзи для первых трех мест
         emoji = ""
         if i == 1:
             emoji = "👑"
@@ -183,7 +178,6 @@ async def show_auto_top(context: ContextTypes.DEFAULT_TYPE, chat_id: int):
         else:
             emoji = f"{i}."
 
-        # Правильное склонение слова "сообщение"
         if count % 10 == 1 and count % 100 != 11:
             plural = "сообщение"
         elif count % 10 in [2, 3, 4] and count % 100 not in [12, 13, 14]:
@@ -193,7 +187,6 @@ async def show_auto_top(context: ContextTypes.DEFAULT_TYPE, chat_id: int):
 
         message_lines.append(f"{emoji} {display_name}: {count} {plural}")
 
-    # Добавляем пожелание для первого места
     if users:
         first_place_display = ""
         if users[0][0]:
@@ -212,11 +205,9 @@ async def show_auto_top(context: ContextTypes.DEFAULT_TYPE, chat_id: int):
             ]
             message_lines.append(random.choice(wishes))
 
-    # Добавляем информацию об интервале
     interval = get_chat_interval(chat_id)
     message_lines.append(f"\n📈 Следующий отчет через {interval} сообщений")
 
-    # Отправляем сообщение в чат
     try:
         await context.bot.send_message(
             chat_id=chat_id,
@@ -228,26 +219,22 @@ async def show_auto_top(context: ContextTypes.DEFAULT_TYPE, chat_id: int):
 
 # Функция для обновления счетчика сообщений
 async def update_message_count(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Обновляет счетчик сообщений пользователя"""
     if not update.message or update.message.chat.type == 'private':
         return
 
     user = update.message.from_user
     chat_id = update.message.chat.id
 
-    # Инициализируем счетчик для чата, если его нет
     if chat_id not in message_counters:
         message_counters[chat_id] = 0
         init_chat_settings(chat_id)
 
-    # Проверяем, включен ли бот для этого чата
     if not is_bot_enabled(chat_id):
         return
 
     conn = sqlite3.connect(DATABASE_FILE)
     cursor = conn.cursor()
 
-    # Проверяем, есть ли пользователь в базе
     cursor.execute(
         '''SELECT message_count
            FROM user_messages
@@ -259,7 +246,6 @@ async def update_message_count(update: Update, context: ContextTypes.DEFAULT_TYP
     result = cursor.fetchone()
 
     if result:
-        # Обновляем существующую запись
         cursor.execute(
             '''UPDATE user_messages
                SET message_count = message_count + 1,
@@ -273,7 +259,6 @@ async def update_message_count(update: Update, context: ContextTypes.DEFAULT_TYP
              datetime.now(), user.id, chat_id)
         )
     else:
-        # Добавляем нового пользователя
         cursor.execute(
             '''INSERT INTO user_messages
                (user_id, chat_id, username, first_name, last_name, message_count, last_updated)
@@ -285,16 +270,11 @@ async def update_message_count(update: Update, context: ContextTypes.DEFAULT_TYP
     conn.commit()
     conn.close()
 
-    # Увеличиваем счетчик сообщений в чате
     message_counters[chat_id] += 1
-
-    # Получаем интервал для этого чата
     interval = get_chat_interval(chat_id)
 
-    # Логируем текущее состояние
     logger.info(f"Чат {chat_id}: сообщение #{message_counters[chat_id]}, интервал: {interval}")
 
-    # Проверяем, нужно ли показывать топ
     if message_counters[chat_id] >= interval:
         logger.info(f"Показываю авто-топ для чата {chat_id}")
         await show_auto_top(context, chat_id)
@@ -303,7 +283,6 @@ async def update_message_count(update: Update, context: ContextTypes.DEFAULT_TYP
 
 # Команда /top (ручной показ топа)
 async def show_top(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Показывает топ пользователей по количеству сообщений"""
     if update.message.chat.type == 'private':
         await update.message.reply_text("Эта команда работает только в группах!")
         return
@@ -313,7 +292,6 @@ async def show_top(update: Update, context: ContextTypes.DEFAULT_TYPE):
     conn = sqlite3.connect(DATABASE_FILE)
     cursor = conn.cursor()
 
-    # Получаем топ 10 пользователей для этого чата
     cursor.execute(
         '''SELECT username, first_name, last_name, message_count
            FROM user_messages
@@ -329,11 +307,9 @@ async def show_top(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("Пока нет статистики сообщений в этой группе.")
         return
 
-    # Формируем сообщение с топом
     message_lines = ["🏆 **Топ активных пользователей:**\n"]
 
     for i, (username, first_name, last_name, count) in enumerate(users, 1):
-        # Определяем отображаемое имя
         display_name = ""
         if username:
             display_name = f"@{username}"
@@ -343,7 +319,6 @@ async def show_top(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not display_name:
             display_name = f"Пользователь #{i}"
 
-        # Добавляем эмодзи для первых трех мест
         emoji = ""
         if i == 1:
             emoji = "👑"
@@ -354,7 +329,6 @@ async def show_top(update: Update, context: ContextTypes.DEFAULT_TYPE):
         else:
             emoji = f"{i}."
 
-        # Правильное склонение слова "сообщение"
         if count % 10 == 1 and count % 100 != 11:
             plural = "сообщение"
         elif count % 10 in [2, 3, 4] and count % 100 not in [12, 13, 14]:
@@ -364,7 +338,6 @@ async def show_top(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         message_lines.append(f"{emoji} {display_name}: {count} {plural}")
 
-    # Добавляем пожелание для первого места
     if users:
         first_place_display = ""
         if users[0][0]:
@@ -385,14 +358,12 @@ async def show_top(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # Команда /mystats
 async def show_my_stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Показывает статистику пользователя"""
     user = update.message.from_user
     chat_id = update.message.chat.id
 
     conn = sqlite3.connect(DATABASE_FILE)
     cursor = conn.cursor()
 
-    # Получаем статистику пользователя
     cursor.execute(
         '''SELECT message_count
            FROM user_messages
@@ -403,7 +374,6 @@ async def show_my_stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     result = cursor.fetchone()
 
-    # Получаем место в рейтинге
     cursor.execute(
         '''SELECT COUNT(*)
            FROM user_messages
@@ -418,14 +388,12 @@ async def show_my_stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
     rank_result = cursor.fetchone()
     rank = (rank_result[0] + 1) if rank_result else 1
 
-    # Получаем общее количество пользователей
     cursor.execute(
         'SELECT COUNT(*) FROM user_messages WHERE chat_id = ?',
         (chat_id,)
     )
 
     total_users = cursor.fetchone()[0]
-
     conn.close()
 
     if result:
@@ -448,16 +416,13 @@ async def show_my_stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # Команда /setinterval - установить интервал
 async def set_interval(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Устанавливает интервал показа топа"""
     if update.message.chat.type == 'private':
         await update.message.reply_text("Эта команда работает только в группах!")
         return
 
-    # Проверяем права (только админы чата или бота)
     user = update.message.from_user
     chat_id = update.message.chat.id
 
-    # Проверяем, является ли пользователь администратором чата
     try:
         member = await update.message.chat.get_member(user.id)
         if member.status not in ['creator', 'administrator'] and user.id != ADMIN_ID:
@@ -469,7 +434,6 @@ async def set_interval(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.message.reply_text("Только администраторы могут изменять интервал!")
             return
 
-    # Получаем аргумент
     if not context.args:
         current_interval = get_chat_interval(chat_id)
         await update.message.reply_text(
@@ -488,7 +452,6 @@ async def set_interval(update: Update, context: ContextTypes.DEFAULT_TYPE):
         conn = sqlite3.connect(DATABASE_FILE)
         cursor = conn.cursor()
 
-        # Обновляем или добавляем настройки чата
         cursor.execute(
             '''INSERT OR REPLACE INTO chat_settings (chat_id, show_interval, enabled)
                VALUES (?, ?, 1)''',
@@ -498,7 +461,6 @@ async def set_interval(update: Update, context: ContextTypes.DEFAULT_TYPE):
         conn.commit()
         conn.close()
 
-        # Сбрасываем счетчик для этого чата
         if chat_id in message_counters:
             message_counters[chat_id] = 0
 
@@ -512,7 +474,6 @@ async def set_interval(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # Команда /enable - включить бота
 async def enable_bot(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Включает бота в чате"""
     if update.message.chat.type == 'private':
         await update.message.reply_text("Эта команда работает только в группах!")
         return
@@ -520,7 +481,6 @@ async def enable_bot(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.message.from_user
     chat_id = update.message.chat.id
 
-    # Проверяем права
     try:
         member = await update.message.chat.get_member(user.id)
         if member.status not in ['creator', 'administrator'] and user.id != ADMIN_ID:
@@ -545,7 +505,6 @@ async def enable_bot(update: Update, context: ContextTypes.DEFAULT_TYPE):
     conn.commit()
     conn.close()
 
-    # Сбрасываем счетчик
     if chat_id in message_counters:
         message_counters[chat_id] = 0
     else:
@@ -556,7 +515,6 @@ async def enable_bot(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # Команда /disable - выключить бота
 async def disable_bot(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Выключает бота в чате"""
     if update.message.chat.type == 'private':
         await update.message.reply_text("Эта команда работает только в группах!")
         return
@@ -564,7 +522,6 @@ async def disable_bot(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.message.from_user
     chat_id = update.message.chat.id
 
-    # Проверяем права
     try:
         member = await update.message.chat.get_member(user.id)
         if member.status not in ['creator', 'administrator'] and user.id != ADMIN_ID:
@@ -589,7 +546,6 @@ async def disable_bot(update: Update, context: ContextTypes.DEFAULT_TYPE):
     conn.commit()
     conn.close()
 
-    # Удаляем счетчик
     if chat_id in message_counters:
         del message_counters[chat_id]
 
@@ -598,7 +554,6 @@ async def disable_bot(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # Команда /status - статус бота в чате
 async def bot_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Показывает статус бота в чате"""
     if update.message.chat.type == 'private':
         await update.message.reply_text("Эта команда работает только в группах!")
         return
@@ -617,9 +572,8 @@ async def bot_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(status_text)
 
 
-# Команда /testauto - тест автоматического показа (для отладки)
+# Команда /testauto - тест автоматического показа
 async def test_auto(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Тестирует автоматический показ топа (для админов)"""
     user = update.message.from_user
 
     if user.id != ADMIN_ID and ADMIN_ID != 0:
@@ -632,7 +586,6 @@ async def test_auto(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # Команда /reset для админа
 async def reset_stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Сбрасывает статистику (только для админа)"""
     user = update.message.from_user
 
     if user.id != ADMIN_ID and ADMIN_ID != 0:
@@ -644,13 +597,11 @@ async def reset_stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
     conn = sqlite3.connect(DATABASE_FILE)
     cursor = conn.cursor()
 
-    # Удаляем статистику для этого чата
     cursor.execute(
         'DELETE FROM user_messages WHERE chat_id = ?',
         (chat_id,)
     )
 
-    # Сбрасываем счетчик
     if chat_id in message_counters:
         message_counters[chat_id] = 0
 
@@ -662,7 +613,6 @@ async def reset_stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # Команда /debug - отладочная информация
 async def debug_info(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Показывает отладочную информацию"""
     user = update.message.from_user
 
     if user.id != ADMIN_ID and ADMIN_ID != 0:
@@ -687,12 +637,183 @@ async def debug_info(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(debug_text)
 
 
+# Команда /logs - показать последние N строк логов
+async def show_logs(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.message.from_user
+
+    if user.id != ADMIN_ID and ADMIN_ID != 0:
+        await update.message.reply_text("У вас нет прав для этой команды.")
+        return
+
+    lines = 50
+    if context.args:
+        try:
+            lines = int(context.args[0])
+            if lines < 1:
+                lines = 1
+            elif lines > 1000:
+                lines = 1000
+        except ValueError:
+            await update.message.reply_text("Использование: /logs [количество_строк]\nПо умолчанию: 50 строк")
+            return
+
+    try:
+        if not os.path.exists(LOG_FILE):
+            await update.message.reply_text("Файл логов не найден.")
+            return
+
+        with open(LOG_FILE, 'r', encoding='utf-8') as f:
+            log_lines = f.readlines()
+
+        if not log_lines:
+            await update.message.reply_text("Логи пусты.")
+            return
+
+        last_lines = log_lines[-lines:] if len(log_lines) > lines else log_lines
+        logs_text = ''.join(last_lines)
+
+        if len(logs_text) > 4000:
+            log_file = io.BytesIO(logs_text.encode('utf-8'))
+            log_file.name = f'logs_last_{lines}_lines.txt'
+            await update.message.reply_document(
+                document=log_file,
+                caption=f"📋 Последние {len(last_lines)} строк логов:"
+            )
+        else:
+            await update.message.reply_text(
+                f"📋 **Последние {len(last_lines)} строк логов:**\n```\n{logs_text}\n```",
+                parse_mode='Markdown'
+            )
+
+    except Exception as e:
+        logger.error(f"Ошибка при чтении логов: {e}")
+        await update.message.reply_text(f"❌ Ошибка при чтении логов: {e}")
+
+
+# Команда /loginfo - информация о логах
+async def log_info(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.message.from_user
+
+    if user.id != ADMIN_ID and ADMIN_ID != 0:
+        await update.message.reply_text("У вас нет прав для этой команды.")
+        return
+
+    try:
+        if not os.path.exists(LOG_FILE):
+            await update.message.reply_text("Файл логов не найден.")
+            return
+
+        file_size = os.path.getsize(LOG_FILE)
+        file_mtime = datetime.fromtimestamp(os.path.getmtime(LOG_FILE))
+
+        with open(LOG_FILE, 'r', encoding='utf-8') as f:
+            line_count = sum(1 for _ in f)
+
+        if file_size < 1024:
+            size_str = f"{file_size} байт"
+        elif file_size < 1024 * 1024:
+            size_str = f"{file_size / 1024:.1f} КБ"
+        else:
+            size_str = f"{file_size / (1024 * 1024):.1f} МБ"
+
+        info_text = (
+            "📊 **Информация о логах:**\n\n"
+            f"• Файл: `{LOG_FILE}`\n"
+            f"• Размер: {size_str}\n"
+            f"• Количество строк: {line_count}\n"
+            f"• Последнее изменение: {file_mtime.strftime('%Y-%m-%d %H:%M:%S')}\n"
+            f"• Путь: `{os.path.abspath(LOG_FILE)}`"
+        )
+
+        await update.message.reply_text(info_text, parse_mode='Markdown')
+
+    except Exception as e:
+        logger.error(f"Ошибка при получении информации о логах: {e}")
+        await update.message.reply_text(f"❌ Ошибка: {e}")
+
+
+# Команда /searchlogs - поиск по логам
+async def search_logs(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.message.from_user
+
+    if user.id != ADMIN_ID and ADMIN_ID != 0:
+        await update.message.reply_text("У вас нет прав для этой команды.")
+        return
+
+    if not context.args:
+        await update.message.reply_text(
+            "Использование: /searchlogs <текст_для_поиска>\n"
+            "Пример: /searchlogs ошибка"
+        )
+        return
+
+    search_text = ' '.join(context.args)
+
+    try:
+        if not os.path.exists(LOG_FILE):
+            await update.message.reply_text("Файл логов не найден.")
+            return
+
+        with open(LOG_FILE, 'r', encoding='utf-8') as f:
+            log_lines = f.readlines()
+
+        found_lines = [line for line in log_lines if search_text.lower() in line.lower()]
+
+        if not found_lines:
+            await update.message.reply_text(f"❌ Не найдено строк с текстом '{search_text}'")
+            return
+
+        result_text = f"🔍 **Найдено {len(found_lines)} строк с '{search_text}':**\n\n"
+
+        max_lines = 20
+        if len(found_lines) > max_lines:
+            result_text += f"*Показано первые {max_lines} из {len(found_lines)} строк:*\n\n"
+            found_lines = found_lines[:max_lines]
+
+        result_text += ''.join(found_lines)
+
+        if len(result_text) > 4000:
+            result_file = io.BytesIO(result_text.encode('utf-8'))
+            result_file.name = f'search_{search_text[:20]}.txt'
+            await update.message.reply_document(
+                document=result_file,
+                caption=f"🔍 Результаты поиска '{search_text}': найдено {len(found_lines)} строк"
+            )
+        else:
+            await update.message.reply_text(
+                f"```\n{result_text}\n```",
+                parse_mode='Markdown'
+            )
+
+    except Exception as e:
+        logger.error(f"Ошибка при поиске в логах: {e}")
+        await update.message.reply_text(f"❌ Ошибка при поиске: {e}")
+
+
+# Команда /clearlogs - очистить логи
+async def clear_logs(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.message.from_user
+
+    if user.id != ADMIN_ID and ADMIN_ID != 0:
+        await update.message.reply_text("У вас нет прав для этой команды.")
+        return
+
+    try:
+        with open(LOG_FILE, 'w', encoding='utf-8') as f:
+            f.write(f"Логи очищены {datetime.now()}\n")
+
+        logger.info(f"Логи очищены администратором {user.username or user.id}")
+        await update.message.reply_text("✅ Логи очищены.")
+
+    except Exception as e:
+        logger.error(f"Ошибка при очистке логов: {e}")
+        await update.message.reply_text(f"❌ Ошибка при очистке логов: {e}")
+
+
 # Команда /help - полный список команд
 async def show_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Показывает полный список команд"""
-
     help_text = """
-🤖 ** Bot - ИНСТРУКЦИЯ **
+🤖 **Bot - ИНСТРУКЦИЯ**
 
 📊 **Основные команды (для всех):**
 `/start` - Запустить бота и показать приветствие
@@ -712,6 +833,12 @@ _Пример: `/setinterval 10` - показывать топ каждые 10 �
 `/testauto` - Принудительно показать автоматический топ (для тестирования)
 `/debug` - Показать отладочную информацию
 
+📋 **Команды для работы с логами (только для админа):**
+`/logs [N]` - Показать последние N строк логов (по умолчанию 50)
+`/loginfo` - Показать информацию о файле логов
+`/searchlogs <текст>` - Поиск текста в логах
+`/clearlogs` - Очистить файл логов
+
 📈 **Автоматическая работа:**
 • Бот автоматически считает все сообщения в чате
 • Каждые N сообщений (по умолчанию 5) показывается автоматический отчет
@@ -730,12 +857,9 @@ _Пример: `/setinterval 10` - показывать топ каждые 10 �
 
 # Команда /start
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Обработчик команды /start"""
     if update.message.chat.type == 'private':
-        # В личных сообщениях показываем полный help
         await show_help(update, context)
     else:
-        # Инициализируем чат
         chat_id = update.message.chat.id
         if chat_id not in message_counters:
             message_counters[chat_id] = 0
@@ -752,24 +876,19 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # Обработчик всех сообщений
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Обрабатывает все сообщения и обновляет счетчик"""
     await update_message_count(update, context)
 
 
 # Основная функция
 def main():
-    """Запуск бота"""
     if not TOKEN:
         logger.error("Токен бота не найден! Создайте файл .env с BOT_TOKEN=ваш_токен")
         return
 
-    # Инициализируем базу данных
     init_db()
 
-    # Создаем приложение
     application = Application.builder().token(TOKEN).build()
 
-    # Добавляем обработчики команд
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("help", show_help))
     application.add_handler(CommandHandler("top", show_top))
@@ -781,14 +900,16 @@ def main():
     application.add_handler(CommandHandler("reset", reset_stats))
     application.add_handler(CommandHandler("testauto", test_auto))
     application.add_handler(CommandHandler("debug", debug_info))
+    application.add_handler(CommandHandler("logs", show_logs))
+    application.add_handler(CommandHandler("loginfo", log_info))
+    application.add_handler(CommandHandler("searchlogs", search_logs))
+    application.add_handler(CommandHandler("clearlogs", clear_logs))
 
-    # Добавляем обработчик всех сообщений (кроме команд)
     application.add_handler(MessageHandler(
         filters.TEXT & ~filters.COMMAND,
         handle_message
     ))
 
-    # Запускаем бота
     logger.info("Бот запущен...")
     logger.info(f"Всего чатов в памяти: {len(message_counters)}")
     application.run_polling(allowed_updates=Update.ALL_TYPES)
